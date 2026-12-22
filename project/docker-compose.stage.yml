@@ -1,0 +1,154 @@
+name: readme-stage
+x-app: &app
+  restart: unless-stopped
+  init: true
+x-rabbit-env: &rabbit-env
+  RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL}
+  RABBITMQ_QUEUE: readme_notifications
+services:
+  users-mongo:
+    image: mongo:8
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:?Set MONGO_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD}
+    volumes:
+      - users-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --username \"$$MONGO_INITDB_ROOT_USERNAME\" --password \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"db.adminCommand({ping:1}).ok\" | grep 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  notify-mongo:
+    image: mongo:8
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${NOTIFY_MONGO_USER:?Set NOTIFY_MONGO_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${NOTIFY_MONGO_PASSWORD:?Set NOTIFY_MONGO_PASSWORD}
+    volumes:
+      - notify-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --username \"$$MONGO_INITDB_ROOT_USERNAME\" --password \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"db.adminCommand({ping:1}).ok\" | grep 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  postgres:
+    image: postgres:14
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: readme_blog
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  rabbitmq:
+    image: rabbitmq:4-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+  users:
+    <<: *app
+    build:
+      context: .
+      dockerfile: apps/users/dockerfile
+    environment:
+      <<: *rabbit-env
+      MONGO_HOST: users-mongo
+      MONGO_PORT: "27017"
+      MONGO_DATABASE: readme_users
+      MONGO_USER: ${MONGO_USER}
+      MONGO_PASSWORD: ${MONGO_PASSWORD}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET}
+    depends_on:
+      users-mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+  blog:
+    <<: *app
+    build:
+      context: .
+      dockerfile: apps/blog/dockerfile
+    environment:
+      <<: *rabbit-env
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+  notify:
+    <<: *app
+    build:
+      context: .
+      dockerfile: apps/notify/dockerfile
+    environment:
+      <<: *rabbit-env
+      NOTIFY_MONGO_URL: ${NOTIFY_MONGO_URL:?Set NOTIFY_MONGO_URL}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: Readme <readme@example.org>
+      NOTIFY_CRON_SECRET: ${NOTIFY_CRON_SECRET:?Set NOTIFY_CRON_SECRET}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      notify-mongo:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+  files:
+    <<: *app
+    build:
+      context: .
+      dockerfile: apps/files/dockerfile
+    environment:
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads:/app/uploads
+  api-gateway:
+    <<: *app
+    build:
+      context: .
+      dockerfile: apps/api-gateway/dockerfile
+    environment:
+      USERS_URL: http://users:3001/api
+      BLOG_URL: http://blog:3002/api
+      FILES_URL: http://files:3003/api
+      NOTIFY_URL: http://notify:3004/api
+      NOTIFY_CRON_SECRET: ${NOTIFY_CRON_SECRET}
+    depends_on:
+      users:
+        condition: service_started
+      blog:
+        condition: service_started
+      files:
+        condition: service_started
+      notify:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-3000}:3000"
+volumes:
+  users-data:
+  notify-data:
+  postgres-data:
+  rabbitmq-data:
+  uploads:

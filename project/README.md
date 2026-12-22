@@ -52,16 +52,16 @@ npx nx run-many -t test
 Users хранит пользователей и подписки в MongoDB. Пароль хранится в виде bcrypt-хеша; email имеет уникальный индекс.
 
 1. В `apps/users` скопируйте `.env.example` в `.env`. Укажите собственные длинные случайные буквенно-цифровые пароли в `MONGO_PASSWORD` и `MONGO_EXPRESS_PASSWORD`. Не коммитьте `.env`.
-2. Запустите из `apps/users`: `docker compose up -d`. Интерфейс Mongo Express доступен на http://localhost:8081.
+2. Запустите из `apps/users`: `docker compose -f docker-compose.dev.yml up -d`. Интерфейс Mongo Express доступен на http://localhost:8081.
 3. Из корня рабочего пространства `project`: `npm ci`, затем `npx nx run users:serve`. Документация http://localhost:3001/docs.
-4. Для остановки контейнеров: `docker compose down`. Данные остаются в именованном томе MongoDB.
+4. Для остановки контейнеров: `docker compose -f docker-compose.dev.yml down`. Данные остаются в именованном томе MongoDB.
 
 Конфигурация обязательна: сервис остановится при отсутствии переменных подключения. Files пока продолжает работать в памяти. Blog использует PostgreSQL.
 
 ## PostgreSQL (задание 4.13)
 
 1. В `apps/blog` создайте `.env` из `.env.example`. Установите собственные пароли для PostgreSQL и pgAdmin, заполните DATABASE_URL (формат `postgresql://USER:PASSWORD@localhost:5432/readme_blog`; специальные символы пароля кодируются в URL). Не коммитьте .env.
-2. Из `apps/blog`: `docker compose up -d`. После успешной проверки состояния контейнера pgAdmin доступен на http://localhost:8082.
+2. Из `apps/blog`: `docker compose -f docker-compose.dev.yml up -d`. После успешной проверки состояния контейнера pgAdmin доступен на http://localhost:8082.
 3. Из корня `project`:
 
 ```sh
@@ -86,7 +86,7 @@ GET /api/posts поддерживает page, limit (до 25), sort (date/likes/
 
 В `apps/notify` скопируйте .env.example в .env, задайте свои пароли, заполните RABBITMQ_URL (amqp://USER:PASSWORD@localhost:5672), NOTIFY_MONGO_URL (mongodb://USER:PASSWORD@localhost:27018/readme_notify?authSource=admin) и случайный NOTIFY_CRON_SECRET длиной от 32 символов. В .env сервисов users и blog задайте тот же RABBITMQ_URL и RABBITMQ_QUEUE. Не коммитьте .env.
 
-Из apps/notify выполните `docker compose up -d`; из project запустите `npx nx run notify:serve`, users и blog. События регистрации и публикации передаются через RabbitMQ, сохраняются в MongoDB и обрабатываются асинхронно. Интерфейс Mailpit: http://localhost:8025. Для запуска рассылки системным планировщиком отправьте POST на http://localhost:3004/api/notifications/send с заголовком X-Cron-Secret, равным настроенному секрету. Повторная рассылка уже отмеченных публикаций пропускается. При аварии между SMTP и фиксацией результата возможно повторное письмо; для production необходим outbox и распределённая блокировка.
+Из apps/notify выполните `docker compose -f docker-compose.dev.yml up -d`; из project запустите `npx nx run notify:serve`, users и blog. События регистрации и публикации передаются через RabbitMQ, сохраняются в MongoDB и обрабатываются асинхронно. Интерфейс Mailpit: http://localhost:8025. Для запуска рассылки системным планировщиком отправьте POST на http://localhost:3004/api/notifications/send с заголовком X-Cron-Secret, равным настроенному секрету. Повторная рассылка уже отмеченных публикаций пропускается. При аварии между SMTP и фиксацией результата возможно повторное письмо; для production необходим outbox и распределённая блокировка.
 
 ## API Gateway (задание 7.5)
 
@@ -105,3 +105,23 @@ POST /api/files принимает multipart/form-data с полем file (PNG/J
 - Для аватара сначала отправьте multipart/form-data на POST /api/users/avatar (до 500 КБ), затем используйте полученный avatarId при регистрации. Ссылка на фото публикации также проверяется через файловый сервис.
 - Авторизованный пользователь может запустить рассылку POST /api/notifications/send через Gateway. Задайте NOTIFY_CRON_SECRET одинаковым в notify и api-gateway; в Gateway также укажите NOTIFY_URL.
 - После обновления проекта примените миграцию Prisma: `npx nx run blog:db-migrate`. Если старые тестовые данные уже содержат повторные репосты, устраните дубликаты перед миграцией.
+
+## Docker stage (необязательное задание 8.24)
+
+Конфигурация подготовлена, но пока не проверена в Docker и на Ubuntu-сервере. Для локального stage-окружения установите Docker Engine и Docker Compose v2.20+. В корне `project` создайте .env.stage из .env.stage.example, заполните собственными паролями и разными случайными секретами. Укажите URL с паролями, закодированными для URL:
+
+- DATABASE_URL: postgresql://USER:PASSWORD@postgres:5432/readme_blog
+- RABBITMQ_URL: amqp://USER:PASSWORD@rabbitmq:5672
+- NOTIFY_MONGO_URL: mongodb://USER:PASSWORD@notify-mongo:27017/readme_notify?authSource=admin
+
+```sh
+docker compose --env-file .env.stage -f docker-compose.stage.yml config --quiet
+docker compose --env-file .env.stage -f docker-compose.stage.yml build
+docker compose --env-file .env.stage -f docker-compose.stage.yml up -d
+docker compose --env-file .env.stage -f docker-compose.stage.yml ps
+curl -f http://localhost:3000/docs-json
+```
+
+Dockerfiles расположены в каталогах всех пяти сервисов. Для отдельного образа из корня: `docker build -f apps/users/dockerfile -t readme.users .`. Для разработки прежние внешние сервисы определены в docker-compose.dev.yml. Stage-композиция содержит все приложения и инфраструктуру; файлы docker-compose.stage.yml в каталогах приложений подключают общую композицию. Блог запускает миграции перед стартом.
+
+На Ubuntu-сервере повторите команды после клонирования репозитория и создания локальной конфигурации. Доступ к Gateway и Mailpit открыт только на loopback; используйте SSH-туннель или отдельно настроенный HTTPS reverse proxy. Не открывайте порты баз, SMTP и RabbitMQ в Интернет. Mailpit предназначен для тестовых писем, не для production. Реальный деплой выполнен только после сборки и успешной проверки контейнеров на выбранной машине.

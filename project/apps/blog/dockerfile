@@ -1,0 +1,19 @@
+FROM node:24-alpine AS build
+RUN apk add --no-cache python3 make g++ openssl
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+ENV NX_DAEMON=false NX_ISOLATE_PLUGINS=false NX_NO_CLOUD=true
+RUN npx nx run blog:build:production
+
+FROM node:24-alpine AS runtime
+RUN apk add --no-cache openssl
+WORKDIR /app
+ENV NODE_ENV=production PORT=3002
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist/apps/blog/ ./
+COPY --from=build /app/apps/blog/prisma ./apps/blog/prisma
+USER node
+EXPOSE 3002
+CMD ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy --schema apps/blog/prisma/schema.prisma && exec node main.js"]

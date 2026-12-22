@@ -1,0 +1,4 @@
+# The common stack provides shared infrastructure and the application services.
+include:
+  - path: ../../docker-compose.stage.yml
+    project_directory: ../..

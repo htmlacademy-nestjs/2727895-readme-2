@@ -52,3 +52,6 @@ Thumbs.db
 
 # Runtime uploads
 uploads/
+
+!.env.stage.example
+*.log

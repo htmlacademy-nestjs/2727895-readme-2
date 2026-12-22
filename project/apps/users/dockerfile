@@ -1,0 +1,18 @@
+FROM node:24-alpine AS build
+RUN apk add --no-cache python3 make g++ openssl
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+ENV NX_DAEMON=false NX_ISOLATE_PLUGINS=false NX_NO_CLOUD=true
+RUN npx nx run users:build:production
+
+FROM node:24-alpine AS runtime
+RUN apk add --no-cache openssl
+WORKDIR /app
+ENV NODE_ENV=production PORT=3001
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist/apps/users/ ./
+USER node
+EXPOSE 3001
+CMD ["node", "main.js"]
